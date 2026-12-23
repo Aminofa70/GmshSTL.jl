@@ -1,7 +1,11 @@
 using GmshSTL
 using FerriteGmsh
-using Geogram, FileIO, Comodo, Comodo.GLMakie
-using ComodoFerrite, Comodo.Statistics
+using Geogram
+using FileIO
+using Comodo
+using GLMakie
+using ComodoFerrite
+using Statistics
 GLMakie.closeall()
 
 
@@ -25,21 +29,20 @@ F, V = ggremesh(
     quiet = 0, suppress = true
 )
 
-algorithm3d = 1.0
-min_length = 2.0
-max_length = 4.0
-optimize_netgen = 1.0
-quality = 2.0
-msh_version = 2.2
-angle_tol = 0.05
-verbosity = 2
-output_path = joinpath(GmshSTL_dir(), "assets", "msh", "cube_3holes.msh")
-
-
-result = gmsh_mesh_stl(
-    F, V, algorithm3d, min_length, max_length, optimize_netgen
-    , quality, msh_version, angle_tol, verbosity, output_path
+tet_mesh = gmsh_mesh_stl(
+    F, V;
+    algorithm3d = 1,
+    min_length = 2.0,
+    max_length = 4.0,
+    optimize_netgen = true,
+    quality = 2,
+    angle_tol = 0.05,
+    verbosity = 2
 )
+@info "tetrahedral mesh" tet_mesh
+
+output_path = joinpath(GmshSTL_dir(), "assets", "msh", "cube_3holes.msh")
+convert_to_gmsh(tet_mesh, output_path; msh_version = 2.2)
 
 grid = FerriteGmsh.togrid(output_path)
 

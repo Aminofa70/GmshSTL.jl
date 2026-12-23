@@ -2,106 +2,159 @@ module GmshSTL
 
 using Gmsh
 using LinearAlgebra
-export gmsh_mesh_stl,  GmshSTL_dir
+export TetMesh, gmsh_mesh_stl, convert_to_gmsh, GmshSTL_dir
 
 """
-    gmsh_mesh_stl(F, V, algorithm3d, min_length, max_length,
-                  optimize_netgen, quality, msh_version,
-                  angle_tol, verbosity, output_path)
+    TetMesh
 
-Create a 3D volumetric mesh from a surface mesh `(F, V)` using Gmsh and save it to `output_path`.
+Tetrahedral mesh returned by [`gmsh_mesh_stl`](@ref).
 
-# Arguments
+# Fields
 
-- `F`: face connectivity, triangles indexing into `V`
-- `V`: vertex coordinates, points in 3D
-- `algorithm3d`: Gmsh 3D meshing algorithm:
-  - `1`: Delaunay
-  - `4`: Frontal
-  - `7`: MMG3D
-- `min_length`: minimum characteristic mesh size
-- `max_length`: maximum characteristic mesh size
-- `optimize_netgen`: enable Netgen optimization:
-  - `0`: off
-  - `1`: on
-- `quality`: Gmsh mesh quality metric type, usually `2`
-- `msh_version`: output `.msh` version, for example `2.2` or `4.1`
-- `angle_tol`: tolerance for detecting overlapping facets
-- `verbosity`: Gmsh verbosity level
-- `output_path`: path to save the generated mesh file
+- `V::Vector{NTuple{3,Float64}}`: node coordinates, `V[i] = (x, y, z)`
+- `E::Vector{NTuple{4,Int}}`: tetrahedra, 4 node indices into `V` each (1-based)
+- `F::Vector{NTuple{3,Int}}`: boundary triangles, 3 node indices into `V` each (1-based)
 
-# Notes
-
-- `(F, V)` must define a closed watertight surface.
-- The surface is internally written to a temporary STL file.
-- A tetrahedral 3D mesh is generated inside the enclosed volume.
+Save it as a Gmsh `.msh` file with [`convert_to_gmsh`](@ref).
 """
-function gmsh_mesh_stl(
-    F, V, algorithm3d, min_length, max_length,
-    optimize_netgen, quality, msh_version,
-    angle_tol, verbosity, output_path
-)
+struct TetMesh
+    V::Vector{NTuple{3,Float64}}
+    E::Vector{NTuple{4,Int}}
+    F::Vector{NTuple{3,Int}}
+end
 
-    # Step 2: Write temp STL for Gmsh
-    tmp_stl = tempname() * ".stl"
-    open(tmp_stl, "w") do io
-        println(io, "solid remeshed")
+Base.show(io::IO, m::TetMesh) = print(io, "TetMesh(", length(m.V), " nodes, ",
+    length(m.E), " tetrahedra, ", length(m.F), " boundary triangles)")
+
+# Write the triangles (F, V) as an ASCII STL file
+function write_stl(path, F, V)
+    open(path, "w") do io
+        println(io, "solid surface")
         for f in F
-            v1 = V[f[1]]
-            v2 = V[f[2]]
-            v3 = V[f[3]]
-            e1 = v2 - v1
-            e2 = v3 - v1
-            n = cross(e1, e2)
+            v1, v2, v3 = V[f[1]], V[f[2]], V[f[3]]
+            n = cross(v2 - v1, v3 - v1)
             nm = norm(n)
             n = nm > 0 ? n / nm : n
             println(io, "  facet normal $(n[1]) $(n[2]) $(n[3])")
             println(io, "    outer loop")
-            println(io, "      vertex $(v1[1]) $(v1[2]) $(v1[3])")
-            println(io, "      vertex $(v2[1]) $(v2[2]) $(v2[3])")
-            println(io, "      vertex $(v3[1]) $(v3[2]) $(v3[3])")
+            for v in (v1, v2, v3)
+                println(io, "      vertex $(v[1]) $(v[2]) $(v[3])")
+            end
             println(io, "    endloop")
             println(io, "  endfacet")
         end
-        println(io, "endsolid remeshed")
+        println(io, "endsolid surface")
     end
+end
 
-    # Step 3: Gmsh volumetric meshing
+"""
+    gmsh_mesh_stl(F, V; algorithm3d=1, min_length=0.0, max_length=1e22,
+                  optimize_netgen=true, quality=2, angle_tol=0.05,
+                  verbosity=2) -> TetMesh
+
+Fill the closed triangle surface `(F, V)` with tetrahedra using Gmsh and return
+the result as a [`TetMesh`](@ref). Nothing is written to disk; use
+[`convert_to_gmsh`](@ref) to save the mesh as a `.msh` file.
+
+# Arguments
+
+- `F`: triangles, each a collection of 3 vertex indices into `V`
+- `V`: vertex coordinates, each a 3D point
+
+# Keyword arguments
+
+- `algorithm3d`: Gmsh 3D meshing algorithm: `1` Delaunay, `4` Frontal, `7` MMG3D, `10` HXT
+- `min_length`: smallest allowed element size (same units as `V`)
+- `max_length`: largest allowed element size (same units as `V`)
+- `optimize_netgen`: improve element quality with the Netgen optimizer
+- `quality`: quality measure used by Gmsh (`Mesh.QualityType`)
+- `angle_tol`: angle tolerance for detecting overlapping facets
+  (`Mesh.AngleToleranceFacetOverlap`)
+- `verbosity`: Gmsh output level: `0` silent, `2` errors and warnings, `5` everything
+
+# Notes
+
+- `(F, V)` must be a closed, watertight surface that does not intersect itself;
+  otherwise an error is thrown.
+- Triangle orientation does not matter.
+"""
+function gmsh_mesh_stl(F, V; algorithm3d=1, min_length=0.0, max_length=1e22,
+                       optimize_netgen=true, quality=2, angle_tol=0.05, verbosity=2)
+    tmp_stl = tempname() * ".stl"
+    write_stl(tmp_stl, F, V)
 
     gmsh.initialize()
-    gmsh.clear()
-    gmsh.option.setNumber("Mesh.Algorithm3D", algorithm3d)
-    gmsh.option.setNumber("Mesh.CharacteristicLengthMin", min_length)
-    gmsh.option.setNumber("Mesh.CharacteristicLengthMax", max_length)
-    gmsh.option.setNumber("Mesh.OptimizeNetgen", optimize_netgen)
-    gmsh.option.setNumber("Mesh.QualityType", quality)
-    gmsh.option.setNumber("Mesh.MshFileVersion", msh_version)
-    gmsh.option.setNumber("Mesh.AngleToleranceFacetOverlap", angle_tol)
-    gmsh.option.setNumber("General.Verbosity", verbosity)
+    try
+        gmsh.option.setNumber("General.Verbosity", verbosity)
+        gmsh.option.setNumber("Mesh.Algorithm3D", algorithm3d)
+        gmsh.option.setNumber("Mesh.CharacteristicLengthMin", min_length)
+        gmsh.option.setNumber("Mesh.CharacteristicLengthMax", max_length)
+        gmsh.option.setNumber("Mesh.OptimizeNetgen", optimize_netgen)
+        gmsh.option.setNumber("Mesh.QualityType", quality)
+        gmsh.option.setNumber("Mesh.AngleToleranceFacetOverlap", angle_tol)
 
-    return try
+        # Use the STL surface as the boundary of one volume and mesh it
         gmsh.merge(tmp_stl)
-        n = gmsh.model.getDimension()
-        s = gmsh.model.getEntities(n)
-        surf = gmsh.model.geo.addSurfaceLoop([s[i][2] for i in 1:length(s)])
-        gmsh.model.geo.addVolume([surf])
+        surfaces = gmsh.model.getEntities(2)
+        loop = gmsh.model.geo.addSurfaceLoop([tag for (_, tag) in surfaces])
+        gmsh.model.geo.addVolume([loop])
         gmsh.model.geo.synchronize()
-
-        println("Generating 3D mesh...")
         gmsh.model.mesh.generate(3)
 
-        println("Saving to: $output_path")
-        gmsh.write(output_path)
-    catch e
-        rethrow(e)
+        # Read the mesh back from Gmsh and renumber nodes to 1..N
+        tags, coords, _ = gmsh.model.mesh.getNodes()
+        index = Dict(tag => i for (i, tag) in enumerate(tags))
+        Vout = [(coords[3i-2], coords[3i-1], coords[3i]) for i in eachindex(tags)]
+        _, tet_nodes = gmsh.model.mesh.getElementsByType(4)  # 4-node tetrahedra
+        _, tri_nodes = gmsh.model.mesh.getElementsByType(2)  # 3-node triangles
+        E = [ntuple(j -> index[tet_nodes[4(i-1)+j]], 4) for i in 1:length(tet_nodes)÷4]
+        Fout = [ntuple(j -> index[tri_nodes[3(i-1)+j]], 3) for i in 1:length(tri_nodes)÷3]
+
+        isempty(E) && error("Gmsh generated no tetrahedra. The input surface is " *
+                            "probably not closed/watertight, or it intersects itself.")
+        return TetMesh(Vout, E, Fout)
     finally
         gmsh.finalize()
         rm(tmp_stl, force=true)
     end
-end # end of the function
+end
 
+"""
+    convert_to_gmsh(mesh::TetMesh, output_path; msh_version=4.1)
 
+Write `mesh` to a Gmsh `.msh` file at `output_path` and return `output_path`.
+The output folder is created if it does not exist.
 
+The tetrahedra are stored in a physical group named `"volume"` and the boundary
+triangles in a physical group named `"boundary"`, so FerriteGmsh creates a
+`"boundary"` facet set when the file is loaded with `FerriteGmsh.togrid`.
+
+# Keyword arguments
+
+- `msh_version`: `.msh` format version: `4.1` (current Gmsh format) or `2.2`
+  (older format, read by more third-party tools)
+"""
+function convert_to_gmsh(mesh::TetMesh, output_path; msh_version=4.1)
+    mkpath(dirname(abspath(output_path)))
+    gmsh.initialize()
+    try
+        gmsh.option.setNumber("General.Verbosity", 0)
+        gmsh.option.setNumber("Mesh.MshFileVersion", msh_version)
+        gmsh.model.add("tetmesh")
+        surf = gmsh.model.addDiscreteEntity(2)
+        vol = gmsh.model.addDiscreteEntity(3, -1, [surf])
+        gmsh.model.mesh.addNodes(3, vol, collect(1:length(mesh.V)),
+                                 [c for v in mesh.V for c in v])
+        gmsh.model.mesh.addElementsByType(surf, 2, Int[], [i for f in mesh.F for i in f])
+        gmsh.model.mesh.addElementsByType(vol, 4, Int[], [i for e in mesh.E for i in e])
+        gmsh.model.addPhysicalGroup(2, [surf], -1, "boundary")
+        gmsh.model.addPhysicalGroup(3, [vol], -1, "volume")
+        gmsh.write(output_path)
+    finally
+        gmsh.finalize()
+    end
+    return output_path
+end
 
 """
     GmshSTL_dir()
@@ -112,5 +165,4 @@ function GmshSTL_dir()
     return joinpath(@__DIR__, "..")
 end
 
-
-end # end of module
+end # module
