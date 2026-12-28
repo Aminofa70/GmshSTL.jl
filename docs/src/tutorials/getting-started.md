@@ -1,10 +1,3 @@
-```@raw html
----
-layout: doc
-title: Getting Started
----
-```
-
 # Getting Started
 
 Generate volumetric tetrahedral meshes from STL files using Gmsh.

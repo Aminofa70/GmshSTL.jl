@@ -37,11 +37,6 @@ jobs:
       - name: Install docs dependencies
         run: xvfb-run -s '-screen 0 1024x768x24' julia --project=docs -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
 
-      - name: Clean generated VitePress files
-        run: |
-          rm -rf docs/node_modules
-          rm -f docs/package-lock.json
-
       - name: Build and deploy
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
